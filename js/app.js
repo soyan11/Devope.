@@ -75,7 +75,22 @@ function renderLogin() {
           <p class="muted">Sign in to manage your hotel.</p>
           <form id="login-form" class="form-stack">
             <label>Email address<input name="email" type="email" placeholder="you@hotel.com" autocomplete="username" required></label>
-            <label>Password<input name="password" type="password" placeholder="Enter your password" autocomplete="current-password" required minlength="6"></label>
+            <label>Password
+  <div class="password-input-wrapper">
+    <input
+      id="employee-password"
+      name="password"
+      type="password"
+      placeholder="Enter your password"
+      autocomplete="current-password"
+      required
+      minlength="6"
+    >
+    <button type="button" class="password-toggle" data-password-toggle="employee-password">
+      👁
+    </button>
+  </div>
+</label>
             <button class="button button-gold full-width" type="submit">Employee sign in <span>→</span></button>
           </form>
           <div class="login-switch"><span>Are you a guest?</span><button class="text-button" id="customer-entry" type="button">Browse rooms & customer login →</button></div>
@@ -1013,66 +1028,265 @@ function statusPill(status) {
 }
 
 function renderDashboard() {
-  const occupied = state.rooms.filter(room => room.status === "maintenance").length;
+  const todayKey = today();
+  const totalRooms = state.rooms.length;
+  const maintenance = state.rooms.filter(room => room.status === "maintenance").length;
+  const checkedInBookings = state.bookings.filter(booking => booking.status === "checked_in");
+  const occupiedRoomIds = new Set(checkedInBookings.map(booking => booking.room_id).filter(Boolean));
+  const occupiedRooms = occupiedRoomIds.size;
+  const availableRooms = Math.max(0, state.rooms.filter(room => room.status === "available").length - occupiedRooms);
   const activeBookings = state.bookings.filter(booking => ["confirmed", "checked_in"].includes(booking.status)).length;
-  const revenue = state.payments.filter(payment => payment.payment_status === "paid").reduce((sum, payment) => sum + Number(payment.amount), 0);
-  const recent = state.bookings.slice(0, 5);
-  return `${pageHeader("Good day, welcome back", "Here is what is happening at your property today.", "New booking", () => openBookingForm())}
-<div class="stats-grid">
-  ${statCard("TOTAL ROOMS", state.rooms.length, `${occupied} marked for maintenance`, "▦")}
-  ${statCard("ACTIVE BOOKINGS", activeBookings, "Confirmed or currently checked in", "▤")}
-  ${statCard("REGISTERED GUESTS", state.customers.length, "Customer profiles in your system", "♙")}
-  ${statCard("RECORDED REVENUE", money(revenue), "Payments marked as paid", "＄")}
-</div>
-<div class="dashboard-grid">
-  <section class="panel"><div class="panel-heading"><div><h3>Recent reservations</h3><p>Latest guest booking activity</p></div><button class="text-button" data-page="bookings">View all →</button></div>
-    ${recent.length ? `<div class="table-wrap"><table><thead><tr><th>GUEST</th><th>ROOM</th><th>CHECK-IN</th><th>STATUS</th></tr></thead><tbody>${recent.map(booking => `<tr><td><b>${esc(booking.customers?.full_name || "Guest")}</b></td><td>${esc(booking.rooms?.room_number || "—")}</td><td>${esc(booking.check_in)}</td><td>${statusPill(booking.status)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><span>▤</span><b>No reservations yet</b><p>Create your first booking to see activity here.</p></div>`}
-  </section>
-  <section class="panel quick-panel"><div class="panel-heading"><div><h3>Quick actions</h3><p>Common hotel tasks</p></div></div>
-    <button class="quick-action" id="quick-booking"><span>＋</span><div><b>Create a booking</b><small>Reserve a room for a guest</small></div><i>→</i></button>
-    <button class="quick-action" id="quick-room"><span>▦</span><div><b>Add a room</b><small>Update your room inventory</small></div><i>→</i></button>
-    <button class="quick-action" id="quick-customer"><span>♙</span><div><b>Add a customer</b><small>Create a guest profile</small></div><i>→</i></button>
-  </section>
-</div>
-<div class="notice-strip"><span>✦</span><div><b>A note on your project data</b><p>This is a learning project. Use sample guest information only, and configure database access before sharing the app publicly.</p></div></div>`;
+  const paidPayments = state.payments.filter(payment => payment.payment_status === "paid");
+  const revenue = paidPayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+  const arrivals = state.bookings.filter(booking => booking.check_in === todayKey && !["cancelled", "checked_out"].includes(booking.status));
+  const departures = state.bookings.filter(booking => booking.check_out === todayKey && ["checked_in", "confirmed"].includes(booking.status));
+  const recent = state.bookings.slice(0, 6);
+  const occupancy = totalRooms ? Math.min(100, Math.round(occupiedRooms / totalRooms * 100)) : 0;
+
+  const lastSevenDays = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date();
+    date.setDate(date.getDate() - (6 - index));
+    const key = date.toISOString().slice(0, 10);
+    return {
+      key,
+      label: date.toLocaleDateString("en-US", { weekday: "short" }),
+      amount: paidPayments.filter(payment => String(payment.payment_date || "").slice(0, 10) === key)
+        .reduce((sum, payment) => sum + Number(payment.amount || 0), 0)
+    };
+  });
+  const maxRevenue = Math.max(1, ...lastSevenDays.map(day => day.amount));
+  const chartBars = lastSevenDays.map(day => `
+    <div class="ds-chart-column" title="${esc(day.key)} · ${money(day.amount)}">
+      <div class="ds-chart-value">${day.amount ? money(day.amount) : "—"}</div>
+      <div class="ds-chart-track"><span style="--bar-height:${Math.max(day.amount ? 8 : 3, day.amount / maxRevenue * 100)}%"></span></div>
+      <small>${day.label}</small>
+    </div>`).join("");
+
+  const greeting = new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening";
+  const dateLabel = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+
+  return `
+    <section class="ds-welcome">
+      <div class="ds-welcome-copy">
+        <p class="ds-kicker"><span class="ds-live-dot"></span> PROPERTY OVERVIEW <span class="ds-kicker-line"></span> ${esc(dateLabel)}</p>
+        <h1>${greeting}, <em>${esc((state.profile?.full_name || "there").split(" ")[0])}.</em></h1>
+        <p>Your hotel at a glance. Here's the latest activity across your property.</p>
+        <div class="ds-welcome-actions">
+          <button class="ds-primary-action" id="quick-booking"><span>＋</span> Create booking</button>
+          <button class="ds-quiet-action" data-page="rooms">Explore rooms <span>↗</span></button>
+        </div>
+      </div>
+      <div class="ds-welcome-art" aria-hidden="true">
+        <div class="ds-art-orbit ds-orbit-one"></div><div class="ds-art-orbit ds-orbit-two"></div>
+        <div class="ds-art-monogram">DS</div><span class="ds-art-spark ds-spark-one">✦</span><span class="ds-art-spark ds-spark-two">✧</span>
+      </div>
+    </section>
+
+    <section class="ds-metric-grid" aria-label="Hotel key performance indicators">
+      <article class="ds-metric-card ds-metric-primary" style="--card-order:0">
+        <div class="ds-metric-top"><span>TOTAL ROOMS</span><span class="ds-metric-icon">▦</span></div>
+        <div class="ds-metric-number">${totalRooms}</div><div class="ds-metric-foot"><span class="ds-metric-dot"></span>${availableRooms} available <span class="ds-metric-separator">·</span> ${maintenance} maintenance</div>
+        <div class="ds-metric-decoration">01</div>
+      </article>
+      <article class="ds-metric-card" style="--card-order:1">
+        <div class="ds-metric-top"><span>ACTIVE BOOKINGS</span><span class="ds-metric-icon">▤</span></div>
+        <div class="ds-metric-number">${activeBookings}</div><div class="ds-metric-foot"><span class="ds-metric-positive">●</span> Confirmed and checked-in</div>
+        <div class="ds-metric-decoration">02</div>
+      </article>
+      <article class="ds-metric-card" style="--card-order:2">
+        <div class="ds-metric-top"><span>REGISTERED GUESTS</span><span class="ds-metric-icon">♙</span></div>
+        <div class="ds-metric-number">${state.customers.length}</div><div class="ds-metric-foot">Guest profiles in your directory</div>
+        <div class="ds-metric-decoration">03</div>
+      </article>
+      <article class="ds-metric-card" style="--card-order:3">
+        <div class="ds-metric-top"><span>RECORDED REVENUE</span><span class="ds-metric-icon">＄</span></div>
+        <div class="ds-metric-number ds-revenue-number">${money(revenue)}</div><div class="ds-metric-foot">Payments marked as paid</div>
+        <div class="ds-metric-decoration">04</div>
+      </article>
+    </section>
+
+    <section class="ds-dashboard-main-grid">
+      <article class="ds-surface ds-revenue-panel">
+        <div class="ds-section-heading"><div><p class="ds-section-kicker">FINANCIAL SNAPSHOT</p><h2>Revenue overview</h2><p>Paid payment records over the last seven days</p></div><span class="ds-period-chip">LAST 7 DAYS <span>⌄</span></span></div>
+        <div class="ds-revenue-total"><strong>${money(revenue)}</strong><span>total recorded</span></div>
+        <div class="ds-chart" role="img" aria-label="Daily recorded paid revenue for the last seven days">${chartBars}</div>
+      </article>
+
+      <article class="ds-surface ds-occupancy-panel">
+        <div class="ds-section-heading"><div><p class="ds-section-kicker">ROOM PERFORMANCE</p><h2>Occupancy</h2><p>Based on checked-in bookings</p></div><span class="ds-round-icon">⌂</span></div>
+        <div class="ds-occupancy-visual">
+          <div class="ds-donut" style="--occupancy:${occupancy}%"><div><strong>${occupancy}%</strong><small>OCCUPIED</small></div></div>
+          <div class="ds-occupancy-legend">
+            <div><i class="ds-legend-occupied"></i><span>Occupied</span><b>${occupiedRooms}</b></div>
+            <div><i class="ds-legend-available"></i><span>Available</span><b>${availableRooms}</b></div>
+            <div><i class="ds-legend-maintenance"></i><span>Maintenance</span><b>${maintenance}</b></div>
+          </div>
+        </div>
+        <div class="ds-occupancy-caption">${totalRooms ? `${occupiedRooms} of ${totalRooms} rooms currently occupied` : "Add rooms to start tracking occupancy"}</div>
+      </article>
+    </section>
+
+    <section class="ds-dashboard-bottom-grid">
+      <article class="ds-surface ds-reservations-panel">
+        <div class="ds-section-heading"><div><p class="ds-section-kicker">GUEST ACTIVITY</p><h2>Recent reservations</h2><p>Your latest booking records</p></div><button class="ds-link-action" data-page="bookings">View all bookings <span>→</span></button></div>
+        ${recent.length ? `<div class="ds-reservation-list">${recent.map((booking, index) => `
+          <div class="ds-reservation-row" style="--row-order:${index}">
+            <div class="ds-reservation-avatar">${esc((booking.customers?.full_name || "G").trim().charAt(0).toUpperCase())}</div>
+            <div class="ds-reservation-guest"><b>${esc(booking.customers?.full_name || "Guest")}</b><small>Room ${esc(booking.rooms?.room_number || "—")} <span>·</span> ${esc(booking.check_in || "—")}</small></div>
+            <div class="ds-reservation-price">${money(booking.total_price)}</div>
+            <div>${statusPill(booking.status)}</div>
+          </div>`).join("")}</div>` : `<div class="ds-empty"><span>✧</span><b>No reservations yet</b><p>Your latest guest bookings will appear here.</p><button class="ds-link-action" id="quick-booking">Create the first booking →</button></div>`}
+      </article>
+
+      <div class="ds-right-stack">
+        <article class="ds-surface ds-today-panel">
+          <div class="ds-section-heading"><div><p class="ds-section-kicker">DAILY OPERATIONS</p><h2>Today's activity</h2></div><span class="ds-today-date">${esc(new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" }))}</span></div>
+          <div class="ds-today-stats">
+            <button class="ds-today-stat" data-page="bookings"><span class="ds-today-icon ds-arrival-icon">↘</span><span><b>${arrivals.length}</b><small>Arrivals</small></span><i>→</i></button>
+            <button class="ds-today-stat" data-page="bookings"><span class="ds-today-icon ds-departure-icon">↗</span><span><b>${departures.length}</b><small>Departures</small></span><i>→</i></button>
+          </div>
+        </article>
+        <article class="ds-surface ds-quick-panel">
+          <div class="ds-section-heading"><div><p class="ds-section-kicker">SHORTCUTS</p><h2>Quick actions</h2></div></div>
+          <button class="ds-quick-action" id="quick-room"><span>▦</span><b>Add a room</b><i>↗</i></button>
+          <button class="ds-quick-action" id="quick-customer"><span>♙</span><b>Add a guest</b><i>↗</i></button>
+          <button class="ds-quick-action" data-page="payments"><span>＄</span><b>View payments</b><i>↗</i></button>
+        </article>
+      </div>
+    </section>
+    <div class="ds-dashboard-footnote"><span>✦</span><p><b>Thoughtful hospitality starts with the details.</b> Keep guest information secure and use sample records for this learning project.</p></div>
+  `;
 }
+
 
 function tablePage(kind) {
   const configs = {
     rooms: {
-      title: "Room management", desc: "Manage room types, nightly rates and room availability.", action: "Add room",
-      rows: state.rooms, empty: "No rooms added yet.",
+      title: "Room management",
+      desc: "Manage room types, nightly rates and room availability.",
+      action: "Add room",
+      rows: state.rooms,
+      empty: "No rooms added yet.",
       headers: ["ROOM", "TYPE", "PRICE / NIGHT", "STATUS", "ACTIONS"],
-      render: r => [`<b>${esc(r.room_number)}</b>`, esc(r.room_type), money(r.price_per_night), statusPill(r.status)]
+      render: r => [
+        `<b>${esc(r.room_number)}</b>`,
+        esc(r.room_type),
+        money(r.price_per_night),
+        statusPill(r.status)
+      ]
     },
     customers: {
-      title: "Guest directory", desc: "Keep guest contact details organized in one place.", action: "Add customer",
-      rows: state.customers, empty: "No customer profiles yet.",
+      title: "Guest directory",
+      desc: "Keep guest contact details organized in one place.",
+      action: "Add customer",
+      rows: state.customers,
+      empty: "No customer profiles yet.",
       headers: ["GUEST", "EMAIL", "PHONE", "CREATED", "ACTIONS"],
-      render: r => [`<b>${esc(r.full_name)}</b>`, esc(r.email || "—"), esc(r.phone || "—"), esc((r.created_at || "").slice(0, 10))]
+      render: r => [
+        `<b>${esc(r.full_name)}</b>`,
+        esc(r.email || "—"),
+        esc(r.phone || "—"),
+        esc((r.created_at || "").slice(0, 10))
+      ]
     },
     bookings: {
-      title: "Reservations", desc: "Create and manage guest stays and booking status.", action: "New booking",
-      rows: state.bookings, empty: "No reservations yet.",
+      title: "Reservations",
+      desc: "Create and manage guest stays and booking status.",
+      action: "New booking",
+      rows: state.bookings,
+      empty: "No reservations yet.",
       headers: ["GUEST", "ROOM", "STAY", "TOTAL", "STATUS", "ACTIONS"],
-      render: r => [`<b>${esc(r.customers?.full_name || "Guest")}</b>`, esc(r.rooms?.room_number || "—"), `${esc(r.check_in)} → ${esc(r.check_out)}`, money(r.total_price), statusPill(r.status)]
+      render: r => [
+        `<b>${esc(r.customers?.full_name || "Guest")}</b>`,
+        esc(r.rooms?.room_number || "—"),
+        `${esc(r.check_in)} → ${esc(r.check_out)}`,
+        money(r.total_price),
+        statusPill(r.status)
+      ]
     },
     payments: {
-      title: "Payments", desc: "Record payments against reservations and track payment status.", action: "Record payment",
-      rows: state.payments, empty: "No payment records yet.",
+      title: "Payments",
+      desc: "Record payments against reservations and track payment status.",
+      action: "Record payment",
+      rows: state.payments,
+      empty: "No payment records yet.",
       headers: ["GUEST", "AMOUNT", "METHOD", "DATE", "STATUS", "ACTIONS"],
-      render: r => [`<b>${esc(r.bookings?.customers?.full_name || "Guest")}</b>`, money(r.amount), esc(r.payment_method), esc(r.payment_date), statusPill(r.payment_status)]
+      render: r => [
+        `<b>${esc(r.bookings?.customers?.full_name || "Guest")}</b>`,
+        money(r.amount),
+        esc(r.payment_method),
+        esc(r.payment_date),
+        statusPill(r.payment_status)
+      ]
     }
   };
+
   const c = configs[kind];
+
+  if (!c) {
+    return `<section class="panel">Invalid page.</section>`;
+  }
+
   const query = state.search.toLowerCase();
-  const rows = c.rows.filter(row => JSON.stringify(row).toLowerCase().includes(query));
+
+  const rows = c.rows.filter(row =>
+    JSON.stringify(row).toLowerCase().includes(query)
+  );
+
   return `${pageHeader(c.title, c.desc, c.action)}
 <section class="panel data-panel">
-  <div class="toolbar"><div class="search-box"><span>⌕</span><input id="table-search" placeholder="Search ${kind}…" value="${esc(state.search)}"></div><span class="result-count">${rows.length} record(s)</span></div>
-  ${rows.length ? `<div class="table-wrap"><table><thead><tr>${c.headers.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${c.render(row).map(cell => `<td>${cell}</td>`).join("")}<td><div class="action-group"><button class="icon-button edit-row" data-id="${row.id}" title="Edit">✎</button><button class="icon-button delete-row" data-id="${row.id}" title="Delete">×</button></div></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><span>⌕</span><b>${c.empty}</b><p>Try another search or add a new record.</p></div>`}
+  <div class="toolbar">
+    <div class="search-box">
+      <span>⌕</span>
+      <input id="table-search" placeholder="Search ${kind}…" value="${esc(state.search)}">
+    </div>
+    <span class="result-count">${rows.length} record(s)</span>
+  </div>
+
+  ${rows.length
+    ? `<div class="table-wrap">
+        <table>
+          <thead>
+            <tr>${c.headers.map(h => `<th>${h}</th>`).join("")}</tr>
+          </thead>
+          <tbody>
+            ${rows.map(row => {
+              const validId = row.id && row.id !== "undefined";
+
+              return `<tr>
+                ${c.render(row).map(cell => `<td>${cell}</td>`).join("")}
+                <td>
+                  <div class="action-group">
+                    <button
+                      class="icon-button edit-row"
+                      data-id="${validId ? esc(row.id) : ""}"
+                      title="Edit"
+                      ${validId ? "" : "disabled"}>
+                      ✎
+                    </button>
+                    <button
+                      class="icon-button delete-row"
+                      data-id="${validId ? esc(row.id) : ""}"
+                      title="Delete"
+                      ${validId ? "" : "disabled"}>
+                      ×
+                    </button>
+                  </div>
+                </td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>`
+    : `<div class="empty-state">
+        <span>⌕</span>
+        <b>${c.empty}</b>
+        <p>Try another search or add a new record.</p>
+      </div>`
+  }
 </section>`;
 }
+
 
 function renderReports() {
   const paid = state.payments.filter(p => p.payment_status === "paid");
@@ -1311,6 +1525,7 @@ function openProfileModal() {
 
 function bindPageEvents() {
   document.querySelector("#primary-action")?.addEventListener("click", () => {
+    if (state.page === "dashboard") openBookingForm();
     if (state.page === "rooms") openRoomForm();
     if (state.page === "customers") openCustomerForm();
     if (state.page === "bookings") openBookingForm();
@@ -1516,6 +1731,8 @@ async function start() {
 }
 
 async function initializeWorkspace() {
+  if (!state.session?.user) return;
+
   try {
     const { data: profile, error: profileError } = await supabase.from("profiles").select("*").eq("id", state.session.user.id).maybeSingle();
     if (profileError) throw profileError;
@@ -1546,5 +1763,17 @@ async function initializeWorkspace() {
     document.querySelector("#logout-error").addEventListener("click", () => supabase.auth.signOut());
   }
 }
+document.addEventListener("click", function (event) {
+  const button = event.target.closest("[data-password-toggle]");
 
+  if (!button) return;
+
+  const input = document.getElementById(button.dataset.passwordToggle);
+
+  if (!input) return;
+
+  input.type = input.type === "password" ? "text" : "password";
+
+  button.textContent = input.type === "password" ? "👁" : "🙈";
+});
 start();
