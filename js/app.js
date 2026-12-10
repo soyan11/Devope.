@@ -169,15 +169,34 @@ function renderCustomerAuth(mode = "login") {
   });
 }
 
-const roomPhoto = type => {
+
+const roomPhoto = (type, index = 0) => {
   const photos = {
-    standard: "https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1000&q=80",
-    deluxe: "https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1000&q=80",
-    suite: "https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1000&q=80",
-    family: "https://images.unsplash.com/photo-1566665797739-1674de7a421a?auto=format&fit=crop&w=1000&q=80"
+    standard: [
+      "https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1000&q=85",
+      "https://images.unsplash.com/photo-1616594039964-ae9021a400a0?auto=format&fit=crop&w=1000&q=85",
+      "https://images.unsplash.com/photo-1617104678098-de229db51175?auto=format&fit=crop&w=1000&q=85"
+    ],
+    deluxe: [
+      "https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1000&q=85",
+      "https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1000&q=85"
+    ],
+    suite: [
+      "https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1000&q=85",
+      "https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1000&q=85"
+    ],
+    family: [
+      "https://images.unsplash.com/photo-1566665797739-1674de7a421a?auto=format&fit=crop&w=1000&q=85",
+      "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=1000&q=85"
+    ]
   };
-  return photos[String(type || "standard").toLowerCase()] || photos.standard;
+
+  const key = String(type || "standard").toLowerCase();
+  const list = photos[key] || photos.standard;
+
+  return list[index % list.length];
 };
+
 
 
 
@@ -186,7 +205,7 @@ async function loadCustomerData() {
   const [roomsResult, bookingsResult] = await Promise.all([
     supabase
       .from("rooms")
-      .select("*")
+      .select("*, room_reviews(rating)")
       .eq("status", "available")
       .order("room_number"),
 
@@ -237,46 +256,197 @@ function renderCustomerPortal() {
   let content = "";
 
   // 1. EXPLORE ROOMS
+
+
   if (state.customerTab === "rooms") {
+    const roomTypes = [
+      ...new Set(
+        state.customerRooms.map(room =>
+          String(room.room_type || "Other")
+        )
+      )
+    ];
+
+    const lowestPrice = state.customerRooms.length
+      ? Math.min(
+        ...state.customerRooms.map(room =>
+          Number(room.price_per_night || 0)
+        )
+      )
+      : 0;
+
     content = `
-      <section class="customer-welcome">
+    <section class="customer-hero">
+      <div class="customer-hero-content">
         <p class="eyebrow">YOUR NEXT STAY STARTS HERE</p>
-        <h1>Find your room, ${esc(name.split(" ")[0])}.</h1>
-        <p>Explore our available rooms and choose the stay that suits you.</p>
-      </section>
+        <h1>Find your perfect stay, ${esc(name.split(" ")[0])}.</h1>
+        <p>
+          Discover comfortable rooms and enjoy a relaxing experience
+          at Dream Stay Hotel.
+        </p>
+        <a href="#room-list" class="button button-gold">
+          Explore our rooms <span>↓</span>
+        </a>
+      </div>
 
-      <div class="customer-room-grid">
+      <div class="customer-hero-decoration">
+        <span>DS</span>
+        <small>YOUR COMFORT, OUR PRIORITY</small>
+      </div>
+    </section>
+
+    <section class="customer-room-overview">
+      <div>
+        <span>ROOMS LISTED</span>
+        <strong>${state.customerRooms.length}</strong>
+      </div>
+      <div>
+        <span>STARTING FROM</span>
+        <strong>${money(lowestPrice)} <small>/ night</small></strong>
+      </div>
+      <div>
+        <span>YOUR DESTINATION</span>
+        <strong>Dream Stay Hotel</strong>
+      </div>
+    </section>
+
+    <section class="room-list-section" id="room-list">
+      <div class="room-section-heading">
+        <div>
+          <p class="eyebrow">DISCOVER YOUR ROOM</p>
+          <h2>Our available rooms</h2>
+          <p>Choose the room that matches your stay.</p>
+        </div>
+        <span class="room-result-count" id="room-result-count">
+          ${state.customerRooms.length} rooms found
+        </span>
+      </div>
+
+      <div class="customer-room-toolbar">
+        <label class="room-search">
+          <span>⌕</span>
+          <input
+            id="room-search-input"
+            type="search"
+            placeholder="Search room number or type..."
+          >
+        </label>
+
+        <select id="room-type-filter">
+          <option value="all">All room types</option>
+          ${roomTypes.map(type => `
+            <option value="${esc(type.toLowerCase())}">
+              ${esc(type)}
+            </option>
+          `).join("")}
+        </select>
+
+        <select id="room-price-sort">
+          <option value="default">Sort: Recommended</option>
+          <option value="low">Price: Low to high</option>
+          <option value="high">Price: High to low</option>
+        </select>
+      </div>
+
+      <div class="customer-room-grid" id="customer-room-grid">
         ${state.customerRooms.length
-        ? state.customerRooms.map(room => `
-              <article class="customer-room-card">
-                <img src="${roomPhoto(room.room_type)}"
-                     alt="${esc(room.room_type)} room"
-                     loading="lazy">
+        ? state.customerRooms.map((room, index) => {
+          const reviews = room.room_reviews || [];
+          const reviewCount = reviews.length;
 
-                <div class="customer-room-body">
-                  <span class="room-type-label">
-                    ${esc(room.room_type)}
-                  </span>
+          const averageRating = reviewCount
+            ? reviews.reduce(
+              (sum, review) =>
+                sum + Number(review.rating || 0),
+              0
+            ) / reviewCount
+            : 0;
 
-                  <h2>Room ${esc(room.room_number)}</h2>
+          const roundedRating = Math.round(averageRating);
 
-                  <p>Comfortable accommodation at Dream Stay Hotel.</p>
+          const amenities = Array.isArray(room.amenities)
+            ? room.amenities
+            : [];
 
-                  <div class="customer-room-bottom">
-                    <strong>
-                      ${money(room.price_per_night)}
-                      <small>/ night</small>
-                    </strong>
+          return `
+                  <article
+                    class="customer-room-card"
+                    data-room-name="room ${esc(room.room_number)} ${esc(room.room_type)}"
+                    data-room-type="${esc(String(room.room_type || "other").toLowerCase())}"
+                    data-price="${Number(room.price_per_night || 0)}"
+                  >
+                    <div class="room-image-wrap">
+                      <img
+                        src="${roomPhoto(room.room_type, index)}"
+                        alt="${esc(room.room_type)} hotel room"
+                        loading="lazy"
+                      >
+                      <span class="room-image-badge">Dream Stay</span>
+                    </div>
 
-                    <button
-                      class="button button-gold book-room"
-                      data-room-id="${esc(room.id)}">
-                      Book this room
-                    </button>
-                  </div>
-                </div>
-              </article>
-            `).join("")
+                    <div class="customer-room-body">
+                      <div class="room-card-topline">
+                        <span class="room-type-label">
+                          ${esc(room.room_type)}
+                        </span>
+                        <span class="room-available-label">
+                          <i></i> Available
+                        </span>
+                      </div>
+
+                      <h2>Room ${esc(room.room_number)}</h2>
+
+                      <p>
+                        Enjoy a comfortable and welcoming stay
+                        at Dream Stay Hotel.
+                      </p>
+
+                      <div class="room-rating">
+                        <span class="room-stars">
+                          ${reviewCount
+              ? "★".repeat(roundedRating) +
+              "☆".repeat(5 - roundedRating)
+              : "☆☆☆☆☆"
+            }
+                        </span>
+                        <b>
+                          ${reviewCount ? averageRating.toFixed(1) : "No rating"}
+                        </b>
+                        <small>(${reviewCount} reviews)</small>
+                      </div>
+
+                      <div class="room-detail-meta">
+                        <span>👥 ${esc(room.max_guests || 2)} Guests</span>
+                        <span>🛏️ ${esc(room.bed_type || "Standard bed")}</span>
+                        <span>📐 ${esc(room.room_size_sqm || "—")} m²</span>
+                      </div>
+
+                      <div class="room-amenities">
+                        ${amenities.length
+              ? amenities.map(item =>
+                `<span>${esc(item)}</span>`
+              ).join("")
+              : "<span>Comfortable accommodation</span>"
+            }
+                      </div>
+
+                      <div class="customer-room-bottom">
+                        <div>
+                          <strong>${money(room.price_per_night)}</strong>
+                          <small>/ night</small>
+                        </div>
+
+                        <button
+                          class="button button-gold book-room"
+                          data-room-id="${esc(room.id)}"
+                        >
+                          View & book <span>→</span>
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                `;
+        }).join("")
         : `
               <div class="empty-state">
                 <b>No available rooms right now</b>
@@ -285,8 +455,17 @@ function renderCustomerPortal() {
             `
       }
       </div>
-    `;
+
+      <div class="room-no-results" id="room-no-results" hidden>
+        <span>⌕</span>
+        <b>No matching rooms found</b>
+        <p>Try another room number or change your filters.</p>
+      </div>
+    </section>
+  `;
   }
+
+
 
   // 2. MY BOOKINGS
   else if (state.customerTab === "bookings") {
@@ -413,7 +592,42 @@ function renderCustomerPortal() {
       <section class="panel customer-bookings-panel">
         <div class="empty-state">
           <b>Dream Stay Hotel Map</b>
-          <p>The hotel address, map, and directions will appear here.</p>
+          
+<div class="customer-location-card">
+  <div class="customer-location-info">
+    <span class="location-kicker">FIND YOUR WAY</span>
+    <h2>Visit Dream Stay Hotel</h2>
+    <p>
+      Find our location and plan your journey before arriving.
+    </p>
+
+    <div class="customer-address">
+      <span class="location-icon">⌖</span>
+      <div>
+        <strong>Passerelles numériques Cambodia (PNC)</strong>
+        <small>Phnom Penh, Cambodia</small>
+      </div>
+    </div>
+
+    <a
+      class="customer-map-button"
+      href="https://www.google.com/maps/place/Passerelles+num%C3%A9riques+Cambodia+(PNC)/@11.5522713,104.8798573,2876m/data=!3m1!1e3!4m6!3m5!1s0x310951add5e2cd81:0x171e0b69c7c6f7ba!8m2!3d11.5508551!4d104.8830826"
+      target="_blank"
+      rel="noopener noreferrer">
+      Get directions ↗
+    </a>
+  </div>
+
+  <div class="customer-map-frame">
+    <iframe
+      src="https://www.google.com/maps?q=11.5508551,104.8830826&output=embed"
+      title="Dream Stay Hotel location"
+      loading="lazy"
+      allowfullscreen>
+    </iframe>
+  </div>
+</div>
+
         </div>
       </section>
     `;
@@ -502,6 +716,63 @@ function renderCustomerPortal() {
 
   // BOOK ROOM
 
+  // CUSTOMER ROOM SEARCH, FILTER AND SORT
+  const roomSearch = document.querySelector("#room-search-input");
+  const roomTypeFilter = document.querySelector("#room-type-filter");
+  const roomPriceSort = document.querySelector("#room-price-sort");
+  const roomGrid = document.querySelector("#customer-room-grid");
+  const roomCount = document.querySelector("#room-result-count");
+  const noRoomResults = document.querySelector("#room-no-results");
+
+  if (roomSearch && roomTypeFilter && roomPriceSort && roomGrid) {
+    const updateRoomDisplay = () => {
+      const search = roomSearch.value.trim().toLowerCase();
+      const selectedType = roomTypeFilter.value;
+
+      const cards = [
+        ...roomGrid.querySelectorAll(".customer-room-card")
+      ];
+
+      cards.forEach(card => {
+        const matchesSearch =
+          card.dataset.roomName.toLowerCase().includes(search);
+
+        const matchesType =
+          selectedType === "all" ||
+          card.dataset.roomType === selectedType;
+
+        card.hidden = !(matchesSearch && matchesType);
+      });
+
+      const visibleCards = cards.filter(card => !card.hidden);
+
+      if (roomPriceSort.value === "low") {
+        visibleCards.sort(
+          (a, b) => Number(a.dataset.price) - Number(b.dataset.price)
+        );
+      } else if (roomPriceSort.value === "high") {
+        visibleCards.sort(
+          (a, b) => Number(b.dataset.price) - Number(a.dataset.price)
+        );
+      }
+
+      visibleCards.forEach(card => roomGrid.appendChild(card));
+
+      if (roomCount) {
+        roomCount.textContent =
+          `${visibleCards.length} rooms found`;
+      }
+
+      if (noRoomResults) {
+        noRoomResults.hidden = visibleCards.length !== 0;
+      }
+    };
+
+    roomSearch.addEventListener("input", updateRoomDisplay);
+    roomTypeFilter.addEventListener("change", updateRoomDisplay);
+    roomPriceSort.addEventListener("change", updateRoomDisplay);
+  }
+
   document.querySelectorAll(".book-room").forEach(button => {
     button.addEventListener("click", () => {
       const room = state.customerRooms.find(
@@ -581,6 +852,7 @@ function renderCustomerPortal() {
 }
 
 
+
 function openCustomerBookingForm(room) {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
@@ -599,54 +871,56 @@ function openCustomerBookingForm(room) {
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop">
-      <section class="modal">
-
+      <section class="modal customer-booking-modal">
         <div class="modal-heading">
           <div>
             <p class="eyebrow">DREAM STAY HOTEL</p>
-            <h2>Book Your Stay</h2>
+            <h2>Reserve Your Stay</h2>
           </div>
           <button class="icon-button close-booking" type="button">×</button>
         </div>
 
-        <div id="checkout-content">
-
-          <form id="checkout-date-form" class="modal-form">
-
-            <p class="form-hint">
-              Room ${esc(room.room_number)} ·
-              ${esc(room.room_type)} ·
-              ${money(room.price_per_night)} per night
-            </p>
-
-            <div class="form-grid">
-              <label>
-                Check-in
-                <input name="check_in" type="date"
-                  min="${tomorrowISO}" value="${tomorrowISO}" required>
-              </label>
-
-              <label>
-                Check-out
-                <input name="check_out" type="date"
-                  min="${tomorrowISO}" required>
-              </label>
-            </div>
-
-            <div class="modal-actions">
-              <button type="button"
-                class="button button-light close-booking">
-                Cancel
-              </button>
-
-              <button type="submit" class="button button-gold">
-                Continue to Checkout →
-              </button>
-            </div>
-
-          </form>
-
+        <div class="customer-booking-room">
+          <span>SELECTED ROOM</span>
+          <h3>Room ${esc(room.room_number)}</h3>
+          <p>${esc(room.room_type)} accommodation</p>
+          <strong>${money(room.price_per_night)} <small>/ night</small></strong>
         </div>
+
+        <form id="checkout-date-form" class="modal-form">
+          <div class="form-grid">
+            <label>
+              Check-in date
+              <input name="check_in" type="date"
+                min="${tomorrowISO}" value="${tomorrowISO}" required>
+            </label>
+
+            <label>
+              Check-out date
+              <input name="check_out" type="date"
+                min="${tomorrowISO}" required>
+            </label>
+          </div>
+
+          <div id="booking-summary" class="booking-summary">
+            <span>Select your dates to calculate your stay.</span>
+          </div>
+
+          <div class="customer-booking-notice">
+            <strong>How booking works</strong>
+            <p>Send your reservation request first. The hotel team will review and confirm your booking.</p>
+            <p>Payment is not collected in this demo booking step.</p>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="button button-light close-booking">
+              Cancel
+            </button>
+            <button type="submit" class="button button-gold">
+              Submit booking request →
+            </button>
+          </div>
+        </form>
       </section>
     </div>
   `;
@@ -659,231 +933,139 @@ function openCustomerBookingForm(room) {
     button.addEventListener("click", closeModal);
   });
 
-  const checkoutContent =
-    modalRoot.querySelector("#checkout-content");
+  const form = modalRoot.querySelector("#checkout-date-form");
+  const checkInInput = form.elements.check_in;
+  const checkOutInput = form.elements.check_out;
+  const summary = modalRoot.querySelector("#booking-summary");
+  const submitButton = form.querySelector('[type="submit"]');
 
-  modalRoot.querySelector("#checkout-date-form")
-    .addEventListener("submit", event => {
+  function updateSummary() {
+    const checkIn = checkInInput.value;
+    const checkOut = checkOutInput.value;
 
-      event.preventDefault();
+    checkOutInput.min = checkIn || tomorrowISO;
 
-      const form = new FormData(event.currentTarget);
-      const checkIn = String(form.get("check_in"));
-      const checkOut = String(form.get("check_out"));
+    if (!checkIn || !checkOut) {
+      summary.innerHTML = "<span>Select your dates to calculate your stay.</span>";
+      return;
+    }
 
-      const nights = Math.round(
-        (new Date(`${checkOut}T00:00:00`) -
-          new Date(`${checkIn}T00:00:00`)) / 86400000
-      );
+    const nights = Math.round(
+      (new Date(`${checkOut}T00:00:00`) -
+        new Date(`${checkIn}T00:00:00`)) / 86400000
+    );
 
-      if (!checkIn || !checkOut || nights < 1) {
-        toast("Please select valid check-in and check-out dates.", "error");
+    if (nights < 1) {
+      summary.innerHTML = `
+        <strong class="booking-error">
+          Please select a valid check-out date.
+        </strong>
+      `;
+      return;
+    }
+
+    const total = nights * Number(room.price_per_night);
+
+    summary.innerHTML = `
+      <div class="booking-summary-row">
+        <span>Check-in</span><strong>${esc(checkIn)}</strong>
+      </div>
+      <div class="booking-summary-row">
+        <span>Check-out</span><strong>${esc(checkOut)}</strong>
+      </div>
+      <div class="booking-summary-row">
+        <span>Number of nights</span><strong>${nights}</strong>
+      </div>
+      <div class="booking-summary-total">
+        <span>Estimated total</span>
+        <strong>${money(total)}</strong>
+      </div>
+    `;
+  }
+
+  checkInInput.addEventListener("change", () => {
+    checkOutInput.value = "";
+    updateSummary();
+  });
+
+  checkOutInput.addEventListener("change", updateSummary);
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+
+    const checkIn = checkInInput.value;
+    const checkOut = checkOutInput.value;
+
+    const nights = Math.round(
+      (new Date(`${checkOut}T00:00:00`) -
+        new Date(`${checkIn}T00:00:00`)) / 86400000
+    );
+
+    if (!checkIn || !checkOut || nights < 1) {
+      toast("Please select valid booking dates.", "error");
+      return;
+    }
+
+    const total = nights * Number(room.price_per_night);
+
+    submitButton.disabled = true;
+    submitButton.textContent = "Checking availability...";
+
+    try {
+      // Check whether this room already has an overlapping booking.
+      const { data: conflicts, error: conflictError } = await supabase
+        .from("bookings")
+        .select("id")
+        .eq("room_id", room.id)
+        .lt("check_in", checkOut)
+        .gt("check_out", checkIn)
+        .neq("status", "cancelled");
+
+      if (conflictError) throw conflictError;
+
+      if (conflicts && conflicts.length > 0) {
+        toast("Sorry, this room is already booked for those dates. Please choose different dates.", "error");
+        submitButton.disabled = false;
+        submitButton.textContent = "Submit booking request →";
         return;
       }
 
-      const total = nights * Number(room.price_per_night);
+      submitButton.textContent = "Submitting request...";
 
-      checkoutContent.innerHTML = `
-        <div class="payment-demo">
-
-          <p class="eyebrow">BOOKING SUMMARY</p>
-          <h3>Review Your Reservation</h3>
-
-          <div class="table-wrap">
-            <table>
-              <tbody>
-                <tr>
-                  <td>Room</td>
-                  <td>${esc(room.room_number)}</td>
-                </tr>
-                <tr>
-                  <td>Room type</td>
-                  <td>${esc(room.room_type)}</td>
-                </tr>
-                <tr>
-                  <td>Check-in</td>
-                  <td>${esc(checkIn)}</td>
-                </tr>
-                <tr>
-                  <td>Check-out</td>
-                  <td>${esc(checkOut)}</td>
-                </tr>
-                <tr>
-                  <td>Number of nights</td>
-                  <td>${nights}</td>
-                </tr>
-                <tr>
-                  <td>Price per night</td>
-                  <td>${money(room.price_per_night)}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <h2>Total: ${money(total)}</h2>
-
-          <h3>Select Payment Method</h3>
-
-          <div class="payment-method-options">
-            <button type="button"
-              class="button button-gold" id="checkout-qr">
-              QR Payment
-            </button>
-
-            <button type="button"
-              class="button button-outline" id="checkout-visa">
-              VISA Card
-            </button>
-          </div>
-
-          <div id="checkout-payment-details">
-            <p>Please select a payment method.</p>
-          </div>
-
-          <button type="button"
-            class="button button-light close-booking">
-            Cancel Booking
-          </button>
-
-        </div>
-      `;
-
-      modalRoot.querySelectorAll(".close-booking").forEach(button => {
-        button.addEventListener("click", closeModal);
-      });
-
-      let selectedMethod = "";
-
-      const paymentDetails =
-        modalRoot.querySelector("#checkout-payment-details");
-
-      modalRoot.querySelector("#checkout-qr")
-        .addEventListener("click", () => {
-          selectedMethod = "Demo QR";
-
-          paymentDetails.innerHTML = `
-            <h3>QR Payment</h3>
-            <div class="demo-qr">
-              <svg width="180" height="180" viewBox="0 0 180 180">
-                <rect width="180" height="180" fill="white"/>
-                <path fill="black" d="
-                  M5 5h50v50H5z M15 15v30h30V15z
-                  M125 5h50v50h-50z M135 15v30h30V15z
-                  M5 125h50v50H5z M15 135v30h30v-30z
-                  M70 5h10v10H70z M90 25h15v10H90z
-                  M70 70h15v15H70z M100 70h15v15h-15z
-                  M130 75h15v15h-15z M70 100h15v15H70z
-                  M100 110h15v15h-15z M130 130h15v15h-15z
-                  M75 145h15v15H75z M105 150h15v15h-15z
-                "/>
-                <text x="90" y="98" text-anchor="middle"
-                  font-size="15" font-weight="bold" fill="black">
-                  DEMO
-                </text>
-              </svg>
-            </div>
-            <p><strong>DEMO ONLY — NOT A REAL PAYMENT QR</strong></p>
-            <p>This is a presentation simulation, not a bank payment.</p>
-          `;
+      const { error: bookingError } = await supabase
+        .from("bookings")
+        .insert({
+          customer_id: state.customerRecord.id,
+          room_id: room.id,
+          check_in: checkIn,
+          check_out: checkOut,
+          status: "pending",
+          total_price: total
         });
 
-      modalRoot.querySelector("#checkout-visa")
-        .addEventListener("click", () => {
-          selectedMethod = "Demo VISA";
+      if (bookingError) throw bookingError;
 
-          paymentDetails.innerHTML = `
-            <h3>VISA Payment</h3>
-            <div class="visa-demo-card">
-              <div class="visa-card-top">
-                <span>DREAM STAY HOTEL</span>
-                <strong>VISA</strong>
-              </div>
-              <div class="visa-card-chip"></div>
-              <h2>DEMO PAYMENT</h2>
-              <div class="visa-card-bottom">
-                <span>DEMO CARD</span>
-                <span>NOT REAL</span>
-              </div>
-            </div>
-            <p><strong>DEMO ONLY — NO REAL PAYMENT</strong></p>
-            <p>No card information is collected.</p>
-          `;
-        });
+      closeModal();
 
-      const confirmButton = document.createElement("button");
+      state.customerTab = "bookings";
 
-      confirmButton.type = "button";
-      confirmButton.className = "button button-gold";
-      confirmButton.textContent = "Confirm Demo Payment";
+      await loadCustomerData();
+      renderCustomerPortal();
 
-      paymentDetails.append(confirmButton);
+      toast("Your booking request has been submitted! Waiting for hotel confirmation.");
 
-      confirmButton.addEventListener("click", async () => {
+    } catch (error) {
+      console.error("Booking request error:", error);
+      toast(error.message || "Could not submit your booking request.", "error");
 
-        if (!selectedMethod) {
-          toast("Please choose a payment method.", "error");
-          return;
-        }
+      submitButton.disabled = false;
+      submitButton.textContent = "Submit booking request →";
+    }
+  });
 
-        confirmButton.disabled = true;
-        confirmButton.textContent = "Processing...";
-
-        try {
-          // Create booking
-          const { data: booking, error: bookingError } =
-            await supabase.from("bookings")
-              .insert({
-                customer_id: state.customerRecord.id,
-                room_id: room.id,
-                check_in: checkIn,
-                check_out: checkOut,
-                status: "pending",
-                total_price: total
-              })
-              .select("id")
-              .single();
-
-          if (bookingError) throw bookingError;
-
-          // Save demo payment record
-          const { error: paymentError } =
-            await supabase.from("payments").insert({
-              booking_id: booking.id,
-              amount: total,
-              payment_method: selectedMethod,
-              payment_status: "paid",
-              payment_date: new Date().toISOString(),
-              reference_number: "DEMO-" + Date.now(),
-              notes: "Demo payment only. No real money transferred."
-            });
-
-          if (paymentError) {
-            throw new Error(
-              "Booking was created, but payment record failed: " +
-              paymentError.message
-            );
-          }
-
-          closeModal();
-
-          state.customerTab = "bookings";
-
-          await loadCustomerData();
-          renderCustomerPortal();
-
-          toast("Demo payment successful! Booking is awaiting hotel confirmation.");
-
-        } catch (error) {
-          console.error("Checkout error:", error);
-          toast(error.message || "Checkout failed.", "error");
-
-          confirmButton.disabled = false;
-          confirmButton.textContent = "Confirm Demo Payment";
-        }
-      });
-
-    });
+  updateSummary();
 }
+
 
 
 
@@ -1154,7 +1336,46 @@ function renderDashboard() {
         </article>
       </div>
     </section>
-    <div class="ds-dashboard-footnote"><span>✦</span><p><b>Thoughtful hospitality starts with the details.</b> Keep guest information secure and use sample records for this learning project.</p></div>
+    
+    <section class="ds-location-section">
+      <article class="ds-surface ds-location-card">
+        <div class="ds-location-info">
+          <p class="ds-section-kicker">FIND OUR LOCATION</p>
+          <h2>Visit Dream Stay</h2>
+          <p class="ds-location-description">
+            Our location at Passerelles numériques Cambodia (PNC),
+            Phnom Penh, Cambodia.
+          </p>
+
+          <div class="ds-location-address">
+            <span class="ds-location-pin">⌖</span>
+            <div>
+              <b>Passerelles numériques Cambodia</b>
+              <small>Phnom Penh, Cambodia</small>
+            </div>
+          </div>
+
+          <a
+            class="ds-location-button"
+            href="https://www.google.com/maps/place/Passerelles+num%C3%A9riques+Cambodia+(PNC)/@11.5522713,104.8798573,2876m/data=!3m1!1e3!4m6!3m5!1s0x310951add5e2cd81:0x171e0b69c7c6f7ba!8m2!3d11.5508551!4d104.8830826!16s%2Fg%2F1tdbt6hf"
+            target="_blank"
+            rel="noopener noreferrer">
+            Open in Google Maps ↗
+          </a>
+        </div>
+
+        <div class="ds-location-map">
+          <iframe
+            src="https://www.google.com/maps?q=11.5508551,104.8830826&output=embed"
+            title="Passerelles numériques Cambodia location map"
+            loading="lazy"
+            allowfullscreen
+            referrerpolicy="no-referrer-when-downgrade">
+          </iframe>
+        </div>
+      </article>
+    </section>
+
   `;
 }
 
@@ -1244,16 +1465,16 @@ function tablePage(kind) {
   </div>
 
   ${rows.length
-    ? `<div class="table-wrap">
+      ? `<div class="table-wrap">
         <table>
           <thead>
             <tr>${c.headers.map(h => `<th>${h}</th>`).join("")}</tr>
           </thead>
           <tbody>
             ${rows.map(row => {
-              const validId = row.id && row.id !== "undefined";
+        const validId = row.id && row.id !== "undefined";
 
-              return `<tr>
+        return `<tr>
                 ${c.render(row).map(cell => `<td>${cell}</td>`).join("")}
                 <td>
                   <div class="action-group">
@@ -1274,16 +1495,16 @@ function tablePage(kind) {
                   </div>
                 </td>
               </tr>`;
-            }).join("")}
+      }).join("")}
           </tbody>
         </table>
       </div>`
-    : `<div class="empty-state">
+      : `<div class="empty-state">
         <span>⌕</span>
         <b>${c.empty}</b>
         <p>Try another search or add a new record.</p>
       </div>`
-  }
+    }
 </section>`;
 }
 
@@ -1329,44 +1550,335 @@ function renderEmployeesPage() {
   `;
 }
 
+
+
+
 function renderSettingsPage() {
+  const isAdmin = state.profile?.role === "admin";
+  const name = state.profile?.full_name || "Hotel User";
+  const email = state.session?.user?.email || "Not available";
+  const role = state.profile?.role || "staff";
+  const userId = state.session?.user?.id || "Not available";
+  const created = state.session?.user?.created_at
+    ? new Date(state.session.user.created_at).toLocaleDateString()
+    : "Not available";
+
   return `
+    <style>
+      .settings-pro {
+        display: grid;
+        gap: 24px;
+        color: var(--text, #17283d);
+      }
+
+      .settings-pro .settings-hero {
+        background: linear-gradient(120deg, #101c2c, #243b55);
+        color: white;
+        border-radius: 18px;
+        padding: 28px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 20px;
+        box-shadow: 0 12px 30px rgba(16,28,44,.12);
+      }
+
+      .settings-pro .settings-hero h2 {
+        color: white;
+        margin: 0 0 8px;
+        font-size: 25px;
+      }
+
+      .settings-pro .settings-hero p {
+        color: #cbd5e1;
+        margin: 0;
+      }
+
+      .settings-pro .settings-label {
+        color: #c6a15b;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 2px;
+        margin-bottom: 10px;
+      }
+
+      .settings-pro .settings-card {
+        background: white;
+        border: 1px solid #e8edf3;
+        border-radius: 18px;
+        padding: 25px;
+        box-shadow: 0 8px 25px rgba(16,28,44,.05);
+        min-width: 0;
+      }
+
+      .settings-pro .settings-card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 15px;
+        margin-bottom: 22px;
+      }
+
+      .settings-pro .settings-card-header h3 {
+        margin: 0 0 6px;
+        color: #17283d;
+        font-size: 18px;
+      }
+
+      .settings-pro .settings-card-header p {
+        margin: 0;
+        color: #8491a3;
+        font-size: 13px;
+      }
+
+      .settings-pro .profile-top {
+        display: flex;
+        align-items: center;
+        gap: 17px;
+        padding: 20px;
+        border-radius: 14px;
+        background: #f7f8fa;
+        margin-bottom: 22px;
+      }
+
+      .settings-pro .profile-avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #c6a15b, #ead8ad);
+  display: grid;
+  place-items: center;
+  color: #101c2c;
+  font-size: 24px;
+  font-weight: 800;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.settings-pro .profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+      .settings-pro .profile-top h3 {
+        margin: 0 0 5px;
+        color: #17283d;
+      }
+
+      .settings-pro .profile-top p {
+        margin: 0;
+        color: #8491a3;
+        font-size: 13px;
+      }
+
+      .settings-pro .role-chip {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 5px 10px;
+        border-radius: 20px;
+        background: #f5eddb;
+        color: #92703b;
+        font-size: 11px;
+        font-weight: 800;
+        text-transform: uppercase;
+      }
+
+      .settings-pro .profile-details {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 13px;
+      }
+
+      .settings-pro .detail-item {
+        padding: 15px;
+        border: 1px solid #edf0f4;
+        border-radius: 12px;
+        min-width: 0;
+      }
+
+      .settings-pro .detail-item span {
+        display: block;
+        color: #8995a5;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        margin-bottom: 8px;
+      }
+
+      .settings-pro .detail-item strong {
+        display: block;
+        color: #24364b;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+
+      .settings-pro .profile-edit {
+        margin-top: 20px;
+        width: 100%;
+        min-height: 45px;
+      }
+
+      .settings-pro #admin-account-list {
+        overflow-x: auto;
+      }
+
+      .settings-pro #admin-account-list table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 650px;
+      }
+
+      .settings-pro #admin-account-list th {
+        background: #f6f8fb;
+        color: #78869a;
+        font-size: 11px;
+        letter-spacing: .6px;
+        text-align: left;
+        padding: 14px;
+      }
+
+      .settings-pro #admin-account-list td {
+        padding: 15px 14px;
+        border-bottom: 1px solid #edf0f4;
+        color: #34445a;
+        font-size: 13px;
+      }
+
+      .settings-pro #admin-account-list tr:hover td {
+        background: #fafbfd;
+      }
+
+      .settings-pro .settings-security-note {
+        margin-top: 18px;
+        padding: 14px 16px;
+        border-radius: 12px;
+        background: #f7f8fa;
+        color: #758296;
+        font-size: 12px;
+        line-height: 1.6;
+      }
+
+      @media (max-width: 650px) {
+        .settings-pro .settings-hero {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+
+        .settings-pro .settings-card {
+          padding: 18px;
+        }
+
+        .settings-pro .profile-details {
+          grid-template-columns: 1fr;
+        }
+
+        .settings-pro .settings-card-header {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+      }
+    </style>
+
     ${pageHeader(
-    "Settings",
-    "Manage your Dream Stay Hotel account and preferences."
-  )}
+      "Settings",
+      "Manage your Dream Stay Hotel account and preferences."
+    )}
 
-    <section class="panel">
-      <div class="panel-header">
+    <div class="settings-pro">
+
+      <section class="settings-hero">
         <div>
-          <h3>Account Settings</h3>
-          <p>Your current account information.</p>
+          <div class="settings-label">DREAM STAY HOTEL</div>
+          <h2>Workspace Settings</h2>
+          <p>Manage your profile and account information.</p>
         </div>
-      </div>
+        <div style="font-size:42px">✦</div>
+      </section>
 
-      <div class="settings-content">
-        <p>
-          <strong>Name:</strong>
-          ${escapeHTML(state.profile?.full_name || "Not available")}
-        </p>
+      <section class="settings-card">
+        <div class="settings-card-header">
+          <div>
+            <h3>My Profile</h3>
+            <p>Your personal account information.</p>
+          </div>
+        </div>
 
-        <p>
-          <strong>Role:</strong>
-          ${escapeHTML(state.profile?.role || "Not available")}
-        </p>
+        <div class="profile-top">
+          <div class="profile-avatar">
+  ${state.profile?.avatar_url
+    ? `<img src="${escapeHTML(state.profile.avatar_url)}" alt="Profile photo">`
+    : escapeHTML(name.charAt(0).toUpperCase())
+  }
+</div>
+          <div>
+            <h3>${escapeHTML(name)}</h3>
+            <p>${escapeHTML(email)}</p>
+            <span class="role-chip">${escapeHTML(role)}</span>
+          </div>
+        </div>
 
-        <p>
-          <strong>Email:</strong>
-          ${escapeHTML(state.session?.user?.email || "Not available")}
-        </p>
+        <div class="profile-details">
+          <div class="detail-item">
+            <span>Full name</span>
+            <strong>${escapeHTML(name)}</strong>
+          </div>
+          <div class="detail-item">
+            <span>Email address</span>
+            <strong>${escapeHTML(email)}</strong>
+          </div>
+          <div class="detail-item">
+            <span>Account role</span>
+            <strong>${escapeHTML(role)}</strong>
+          </div>
+          <div class="detail-item">
+            <span>Account created</span>
+            <strong>${escapeHTML(created)}</strong>
+          </div>
+          <div class="detail-item" style="grid-column:1/-1">
+            <span>User ID</span>
+            <strong>${escapeHTML(userId)}</strong>
+          </div>
+        </div>
 
-        <button type="button" id="edit-my-profile" class="primary-button">
-          Edit My Profile
+        <button type="button" id="edit-my-profile"
+          class="primary-button profile-edit">
+          ✎ &nbsp; Edit My Profile
         </button>
-      </div>
-    </section>
+      </section>
+
+      ${isAdmin ? `
+        <section class="settings-card">
+          <div class="settings-card-header">
+            <div>
+              <h3>User Account Management</h3>
+              <p>Create, view, edit and manage hotel accounts.</p>
+            </div>
+
+            <button type="button" id="create-user-account"
+              class="button button-gold">
+              + Create Account
+            </button>
+          </div>
+
+          <div id="admin-account-list">
+            <div class="empty-state">Loading user accounts...</div>
+          </div>
+
+          <div class="settings-security-note">
+            <strong>Administrator access</strong><br>
+            Only administrators can manage user accounts and change account roles.
+          </div>
+        </section>
+      ` : ""}
+
+    </div>
   `;
 }
+
+
+
 
 
 function openProfileModal() {
@@ -1523,29 +2035,202 @@ function openProfileModal() {
   });
 }
 
-function bindPageEvents() {
-  document.querySelector("#primary-action")?.addEventListener("click", () => {
-    if (state.page === "dashboard") openBookingForm();
-    if (state.page === "rooms") openRoomForm();
-    if (state.page === "customers") openCustomerForm();
-    if (state.page === "bookings") openBookingForm();
-    if (state.page === "payments") openPaymentForm();
-  });
-  document.querySelector("#table-search")?.addEventListener("input", event => {
-    state.search = event.target.value;
-    const position = event.target.selectionStart;
-    renderPage();
-    const input = document.querySelector("#table-search");
-    input.focus(); input.setSelectionRange(position, position);
-  });
-  document.querySelector("#edit-my-profile")
-    ?.addEventListener("click", openProfileModal);
-  document.querySelectorAll(".edit-row").forEach(button => button.addEventListener("click", () => editRecord(button.dataset.id)));
-  document.querySelectorAll(".delete-row").forEach(button => button.addEventListener("click", () => deleteRecord(button.dataset.id)));
-  document.querySelector("#quick-booking")?.addEventListener("click", openBookingForm);
-  document.querySelector("#quick-room")?.addEventListener("click", openRoomForm);
-  document.querySelector("#quick-customer")?.addEventListener("click", openCustomerForm);
+
+
+async function callAdminUsers(body) {
+  // Get the current logged-in user's session
+  const { data: sessionData, error: sessionError } =
+    await supabase.auth.getSession();
+
+  if (sessionError) throw sessionError;
+
+  const session = sessionData.session;
+
+  if (!session) {
+    throw new Error("Your session has expired. Please sign in again.");
+  }
+
+  // Send the request with the user's access token
+  const { data, error } = await supabase.functions.invoke(
+    "rapid-action",
+    {
+      body,
+      headers: {
+        Authorization: `Bearer ${session.access_token}`
+      }
+    }
+  );
+
+  if (error) throw error;
+  if (data?.error) throw new Error(data.error);
+
+  return data;
 }
+
+
+
+async function loadAdminAccounts() {
+  const container = document.querySelector("#admin-account-list");
+  if (!container) return;
+
+  container.innerHTML = `
+    <div class="empty-state">Loading user accounts...</div>
+  `;
+
+  try {
+    const result = await callAdminUsers({ action: "list" });
+    renderAdminAccounts(result.accounts || []);
+  } catch (error) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <b>Could not load user accounts</b>
+        <p>${esc(error.message || "Please try again.")}</p>
+        <button class="button button-light" id="retry-admin-accounts">
+          Try again
+        </button>
+      </div>
+    `;
+
+    container.querySelector("#retry-admin-accounts")
+      ?.addEventListener("click", loadAdminAccounts);
+  }
+}
+
+
+function renderAdminAccounts(accounts) {
+  const container = document.querySelector("#admin-account-list");
+  if (!container) return;
+
+  if (!accounts.length) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <b>No user accounts found</b>
+        <p>Create your first account using the button above.</p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>USER</th>
+            <th>EMAIL</th>
+            <th>ROLE</th>
+            <th>STATUS</th>
+            <th>CREATED</th>
+            <th>ACTIONS</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${accounts.map(account => {
+            const active = account.is_active !== false;
+
+            return `
+              <tr>
+                <td><b>${esc(account.full_name || "Unnamed user")}</b></td>
+                <td>${esc(account.email || "—")}</td>
+                <td>${esc(account.role || "—")}</td>
+                <td>
+                  <span class="status status-${active ? "paid" : "cancelled"}">
+                    ${active ? "Active" : "Disabled"}
+                  </span>
+                </td>
+                <td>${esc(
+                  account.created_at
+                    ? new Date(account.created_at).toLocaleDateString()
+                    : "—"
+                )}</td>
+                <td>
+                  <div class="action-group">
+                    <button
+                      type="button"
+                      class="icon-button"
+                      title="Edit account"
+                      data-admin-edit
+                      data-id="${esc(account.id)}"
+                      data-name="${esc(account.full_name || "")}"
+                      data-email="${esc(account.email || "")}"
+                      data-role="${esc(account.role || "staff")}">
+                      ✎
+                    </button>
+
+                    <button
+                      type="button"
+                      class="button button-light"
+                      data-admin-status
+                      data-id="${esc(account.id)}"
+                      data-active="${active}">
+                      ${active ? "Disable" : "Enable"}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+
+function openAdminAccountForm(account = null) {
+  const editing = Boolean(account?.id);
+
+  const roles = [
+    ["admin", "Administrator"],
+    ["manager", "Manager"],
+    ["receptionist", "Receptionist"],
+    ["accountant", "Accountant"],
+    ["staff", "Staff"],
+    ["customer", "Customer"]
+  ];
+
+  const formContent = editing
+    ? `
+      ${field("Full name", "full_name", account.full_name || "", "text", "required maxlength='80'")}
+      ${selectField("Account role", "role", roles, account.role || "staff")}
+      <p class="form-hint">
+        Email address: ${esc(account.email || "Not available")}
+      </p>
+    `
+    : `
+      ${field("Full name", "full_name", "", "text", "required maxlength='80'")}
+      ${field("Email address", "email", "", "email", "required")}
+      ${field("Temporary password", "password", "", "password", "required minlength='8' autocomplete='new-password'")}
+      ${selectField("Account role", "role", roles, "staff")}
+      <p class="form-hint">
+        The password must contain at least 8 characters.
+      </p>
+    `;
+
+  openModal(
+    editing ? "Edit user account" : "Create user account",
+    `<div class="form-grid">${formContent}</div>`,
+    async data => {
+      if (editing) {
+        await callAdminUsers({
+          action: "update",
+          id: account.id,
+          full_name: data.get("full_name").trim(),
+          role: data.get("role")
+        });
+      } else {
+        await callAdminUsers({
+          action: "create",
+          full_name: data.get("full_name").trim(),
+          email: data.get("email").trim(),
+          password: data.get("password"),
+          role: data.get("role")
+        });
+      }
+    }
+  );
+}
+
 
 function openModal(title, body, onSubmit) {
   const root = document.querySelector("#modal-root");
@@ -1594,26 +2279,83 @@ ${field("Notes", "notes", record?.notes || "", "text")}</div>`,
     });
 }
 
+
 function openBookingForm(record = null) {
-  const roomOptions = state.rooms.map(r => [r.id, `${r.room_number} · ${r.room_type} · ${money(r.price_per_night)}/night`]);
-  const customerOptions = state.customers.map(c => [c.id, c.full_name]);
-  if (!roomOptions.length || !customerOptions.length) { toast("Add at least one room and one customer before creating a booking.", "error"); return; }
+  const roomOptions = state.rooms.map(r => [
+    r.id,
+    `${r.room_number} · ${r.room_type} · ${money(r.price_per_night)}/night`
+  ]);
+
+  const customerOptions = state.customers.map(c => [
+    c.id,
+    c.full_name
+  ]);
+
+  if (!roomOptions.length || !customerOptions.length) {
+    toast("Add at least one room and one customer before creating a booking.", "error");
+    return;
+  }
+
   openModal(record ? "Edit booking" : "Create a booking", `
-<div class="form-grid">
-  ${selectField("Customer", "customer_id", customerOptions, record?.customer_id || customerOptions[0][0])}
-  ${selectField("Room", "room_id", roomOptions, record?.room_id || roomOptions[0][0])}
-  ${field("Check-in date", "check_in", record?.check_in || today(), "date", 'required')}
-  ${field("Check-out date", "check_out", record?.check_out || "", "date", 'required')}
-  ${selectField("Booking status", ["status"][0], [["pending", "Pending"], ["confirmed", "Confirmed"], ["checked_in", "Checked in"], ["checked_out", "Checked out"], ["cancelled", "Cancelled"]], record?.status || "confirmed")}
-  ${field("Total price (USD)", "total_price", record?.total_price ?? "", "number", 'required min="0" step="0.01"')}
-</div><p class="form-hint">Check-out must be after check-in. The database prevents overlapping active bookings for the same room.</p>`,
+    <div class="form-grid">
+      ${selectField("Customer", "customer_id", customerOptions, record?.customer_id || customerOptions[0][0])}
+
+      ${selectField("Room", "room_id", roomOptions, record?.room_id || roomOptions[0][0])}
+
+      ${field("Check-in date", "check_in", record?.check_in || today(), "date", 'required')}
+
+      ${field("Check-out date", "check_out", record?.check_out || "", "date", 'required')}
+
+      ${selectField(
+    "Booking status",
+    "status",
+    [
+      ["pending", "Pending"],
+      ["confirmed", "Confirmed"],
+      ["checked_in", "Checked in"],
+      ["checked_out", "Checked out"],
+      ["cancelled", "Cancelled"]
+    ],
+    record?.status || "confirmed"
+  )}
+
+      ${field("Total price (USD)", "total_price", record?.total_price ?? "", "number", 'required min="0" step="0.01"')}
+    </div>
+
+    <p class="form-hint">
+      Payment is not required when booking. Customers pay after checkout.
+      Check-out must be after check-in.
+    </p>
+  `,
     async data => {
-      const checkIn = data.get("check_in"), checkOut = data.get("check_out");
-      if (checkOut <= checkIn) throw new Error("Check-out date must be after check-in date.");
-      const payload = { customer_id: data.get("customer_id"), room_id: data.get("room_id"), check_in: checkIn, check_out: checkOut, status: data.get("status"), total_price: Number(data.get("total_price")) };
-      const result = record ? await supabase.from("bookings").update(payload).eq("id", record.id) : await supabase.from("bookings").insert(payload);
+      const checkIn = data.get("check_in");
+      const checkOut = data.get("check_out");
+      const totalPrice = Number(data.get("total_price"));
+
+      if (checkOut <= checkIn) {
+        throw new Error("Check-out date must be after check-in date.");
+      }
+
+      if (!Number.isFinite(totalPrice) || totalPrice < 0) {
+        throw new Error("Please enter a valid total price.");
+      }
+
+      const payload = {
+        customer_id: data.get("customer_id"),
+        room_id: data.get("room_id"),
+        check_in: checkIn,
+        check_out: checkOut,
+        status: data.get("status"),
+        total_price: totalPrice
+      };
+
+      const result = record
+        ? await supabase.from("bookings").update(payload).eq("id", record.id)
+        : await supabase.from("bookings").insert(payload);
+
       if (result.error) throw result.error;
-    });
+    }
+  );
 }
 
 function openPaymentForm(record = null) {
@@ -1691,6 +2433,114 @@ function renderPage() {
 
   shell(content);
   bindPageEvents();
+}
+
+function bindPageEvents() {
+  // Edit my profile
+  document.querySelector("#edit-my-profile")
+    ?.addEventListener("click", openProfileModal);
+
+  // Create user account (admin only)
+  document.querySelector("#create-user-account")
+    ?.addEventListener("click", () => openAdminAccountForm());
+
+  // Load user accounts when admin opens Settings
+  if (
+    state.page === "settings" &&
+    state.profile?.role === "admin"
+  ) {
+    loadAdminAccounts();
+  }
+
+  // Edit or enable/disable user accounts
+  document.querySelector("#admin-account-list")
+    ?.addEventListener("click", async event => {
+      const editButton = event.target.closest("[data-admin-edit]");
+      const statusButton = event.target.closest("[data-admin-status]");
+
+      if (editButton) {
+        openAdminAccountForm({
+          id: editButton.dataset.id,
+          full_name: editButton.dataset.name,
+          email: editButton.dataset.email,
+          role: editButton.dataset.role
+        });
+        return;
+      }
+
+      if (statusButton) {
+        const userId = statusButton.dataset.id;
+        const currentlyActive = statusButton.dataset.active === "true";
+
+        if (!confirm(
+          currentlyActive
+            ? "Disable this account?"
+            : "Enable this account?"
+        )) return;
+
+        try {
+          await callAdminUsers({
+            action: "status",
+            id: userId,
+            active: !currentlyActive
+          });
+
+          toast("Account status updated.");
+          await loadAdminAccounts();
+        } catch (error) {
+          toast(error.message || "Could not update account.", "error");
+        }
+      }
+    });
+
+  // Main page action
+  document.querySelector("#primary-action")
+    ?.addEventListener("click", () => {
+      if (state.page === "rooms") openRoomForm();
+      if (state.page === "customers") openCustomerForm();
+      if (state.page === "bookings") openBookingForm();
+      if (state.page === "payments") openPaymentForm();
+    });
+
+  // Dashboard shortcuts
+  document.querySelector("#quick-booking")
+    ?.addEventListener("click", openBookingForm);
+
+  document.querySelector("#quick-room")
+    ?.addEventListener("click", openRoomForm);
+
+  document.querySelector("#quick-customer")
+    ?.addEventListener("click", openCustomerForm);
+
+  // Search table records
+  document.querySelector("#table-search")
+    ?.addEventListener("input", event => {
+      state.search = event.target.value;
+      renderPage();
+
+      const input = document.querySelector("#table-search");
+      if (input) {
+        input.focus();
+        input.setSelectionRange(
+          input.value.length,
+          input.value.length
+        );
+      }
+    });
+
+  // Edit existing table records
+  document.querySelectorAll(".edit-row").forEach(button => {
+    button.addEventListener("click", () => {
+      editRecord(button.dataset.id);
+    });
+  });
+
+  // Delete existing table records
+  document.querySelectorAll(".delete-row").forEach(button => {
+    button.addEventListener("click", () => {
+      deleteRecord(button.dataset.id);
+    });
+  });
 }
 
 function escapeHTML(value) {

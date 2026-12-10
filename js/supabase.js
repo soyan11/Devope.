@@ -13,7 +13,13 @@ const configured =
   SUPABASE_PUBLISHABLE_KEY.startsWith("sb_publishable_");
 
 export const supabase = configured
-  ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
+  ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+      auth: {
+        autoRefreshToken: true,
+        persistSession: true,
+        detectSessionInUrl: true
+      }
+    })
   : null;
 
 export const isConfigured = configured;
